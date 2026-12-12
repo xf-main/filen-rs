@@ -12,6 +12,9 @@
 //! of them answered starts the budget over for every other, one of them probes for all while
 //! offline, and the transfer's observer hears when it starts and stops waiting
 //! ([`TransferNetState`]).
+//!
+//! A host with no word of its own on the network can leave it to the OS, with the `os-network`
+//! feature (see `watch_os_network`).
 
 use std::{
 	cell::RefCell,
@@ -32,6 +35,17 @@ use crate::{
 	clock::{Instant, sleep},
 	util::{MaybeArc, MaybeSendCallback},
 };
+
+#[cfg(all(
+	feature = "os-network",
+	not(all(target_family = "wasm", target_os = "unknown"))
+))]
+mod os;
+#[cfg(all(
+	feature = "os-network",
+	not(all(target_family = "wasm", target_os = "unknown"))
+))]
+pub use os::watch_os_network;
 
 /// How long a transfer goes on sending its failed requests again while none of them is answered.
 /// Time offline does not count.
@@ -478,6 +492,19 @@ impl AttemptStart {
 impl TransferNet {
 	pub(crate) fn new(listener: Option<TransferNetListener>) -> Self {
 		Self::with_group(listener, None)
+	}
+
+	/// A transfer whose states `listener` hears, called on the thread the transfer runs on.
+	#[cfg(all(
+		target_family = "wasm",
+		target_os = "unknown",
+		feature = "service-worker"
+	))]
+	pub(crate) fn heard_here(listener: Option<web_sys::js_sys::Function>) -> Self {
+		Self::new(listener.map(|listener| {
+			MaybeArc::new(move |state: TransferNetState| call_js_listener(&listener, &state))
+				as TransferNetListener
+		}))
 	}
 
 	/// A transfer of a group, whose transfers in a lasting wait (or offline) `group` counts.

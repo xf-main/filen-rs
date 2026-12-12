@@ -455,7 +455,9 @@ mod js_client_impl {
 		Error, ErrorKind,
 		auth::JsClient,
 		fs::zip::js_impl::download_zip_items,
-		js::{AnyItemWithContext, ManagedFuture, stream_writer},
+		js::{
+			AnyItemWithContext, ManagedFuture, network_dispatch, network_transfer, stream_writer,
+		},
 	};
 
 	#[filen_macros::js_exports]
@@ -472,6 +474,8 @@ mod js_client_impl {
 			)]
 			progress: web_sys::js_sys::Function,
 			managed_future: ManagedFuture,
+			#[wasm_bindgen(unchecked_optional_param_type = "(state: TransferNetState) => void")]
+			on_network_state: Option<web_sys::js_sys::Function>,
 		) -> Result<(), Error> {
 			let (writer, result_receiver) = stream_writer(
 				writable_stream,
@@ -500,11 +504,20 @@ mod js_client_impl {
 				})
 			};
 
+			let (network_sender, network_delivered) = network_dispatch(on_network_state);
+
 			let this = self.inner();
 
-			managed_future
+			let downloaded = managed_future
 				.into_js_managed_commander_future(move || async move {
-					download_zip_items(&this, items, writer, progress_callback.as_ref()).await?;
+					network_transfer(network_sender)
+						.scope(download_zip_items(
+							&this,
+							items,
+							writer,
+							progress_callback.as_ref(),
+						))
+						.await?;
 					result_receiver.await.unwrap_or_else(|e| {
 						Err(Error::custom(
 							ErrorKind::IO,
@@ -512,7 +525,12 @@ mod js_client_impl {
 						))
 					})
 				})?
-				.await
+				.await;
+			// every network state, the last that it ended, is heard before the call settles
+			if let Some(delivered) = network_delivered {
+				let _ = delivered.await;
+			}
+			downloaded
 		}
 	}
 }
@@ -525,6 +543,7 @@ mod service_worker_impl {
 		Error, ErrorKind,
 		fs::zip::js_impl::download_zip_items,
 		js::{AnyItemWithContext, ManagedFuture, ServiceWorkerClient, stream_writer},
+		network::TransferNet,
 	};
 
 	#[filen_macros::js_exports]
@@ -541,6 +560,8 @@ mod service_worker_impl {
 			)]
 			progress: web_sys::js_sys::Function,
 			managed_future: ManagedFuture,
+			#[wasm_bindgen(unchecked_optional_param_type = "(state: TransferNetState) => void")]
+			on_network_state: Option<web_sys::js_sys::Function>,
 		) -> Result<(), Error> {
 			let (writer, result_receiver) = stream_writer(
 				writable_stream,
@@ -570,10 +591,18 @@ mod service_worker_impl {
 			};
 
 			let this = self.inner();
+			// Called on this thread, where the download runs.
+			let net = TransferNet::heard_here(on_network_state);
 
 			managed_future
 				.into_js_managed_future(async move {
-					download_zip_items(this, items, writer, progress_callback.as_ref()).await?;
+					net.scope(download_zip_items(
+						this,
+						items,
+						writer,
+						progress_callback.as_ref(),
+					))
+					.await?;
 					result_receiver.await.unwrap_or_else(|e| {
 						Err(Error::custom(
 							ErrorKind::IO,
@@ -602,7 +631,10 @@ mod unauth_js_client_impl {
 		js::{AnyLinkedDirWithContext, DirPublicLink, NonRootLinkedItem},
 	};
 	#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-	use crate::{ErrorKind, js::stream_writer};
+	use crate::{
+		ErrorKind,
+		js::{network_dispatch, network_transfer, stream_writer},
+	};
 	#[cfg(feature = "uniffi")]
 	use crate::{js::spawn_ordered_dispatch, runtime::do_on_commander};
 
@@ -727,6 +759,7 @@ mod unauth_js_client_impl {
 			writable_stream: web_sys::WritableStream,
 			progress: web_sys::js_sys::Function,
 			managed_future: crate::js::ManagedFuture,
+			on_network_state: Option<web_sys::js_sys::Function>,
 		) -> Result<(), Error> {
 			let (writer, result_receiver) = stream_writer(
 				writable_stream,
@@ -755,17 +788,21 @@ mod unauth_js_client_impl {
 				})
 			};
 
+			let (network_sender, network_delivered) = network_dispatch(on_network_state);
+
 			let this = self.inner();
 
-			managed_future
+			let downloaded = managed_future
 				.into_js_managed_commander_future(move || async move {
-					this.download_items_to_zip::<Linked, _>(
-						&items,
-						writer,
-						progress_callback.as_ref(),
-						Cow::Owned(link.try_into()?),
-					)
-					.await?;
+					let link = Cow::Owned(link.try_into()?);
+					network_transfer(network_sender)
+						.scope(this.download_items_to_zip::<Linked, _>(
+							&items,
+							writer,
+							progress_callback.as_ref(),
+							link,
+						))
+						.await?;
 					result_receiver.await.unwrap_or_else(|e| {
 						Err(Error::custom(
 							ErrorKind::IO,
@@ -773,7 +810,12 @@ mod unauth_js_client_impl {
 						))
 					})
 				})?
-				.await
+				.await;
+			// every network state, the last that it ended, is heard before the call settles
+			if let Some(delivered) = network_delivered {
+				let _ = delivered.await;
+			}
+			downloaded
 		}
 	}
 
@@ -792,6 +834,8 @@ mod unauth_js_client_impl {
 			)]
 			progress: web_sys::js_sys::Function,
 			managed_future: crate::js::ManagedFuture,
+			#[wasm_bindgen(unchecked_optional_param_type = "(state: TransferNetState) => void")]
+			on_network_state: Option<web_sys::js_sys::Function>,
 		) -> Result<(), Error> {
 			let (items, link) = linked_dir_items(dir);
 			self.wasm_download_linked_items_to_zip(
@@ -800,6 +844,7 @@ mod unauth_js_client_impl {
 				writable_stream,
 				progress,
 				managed_future,
+				on_network_state,
 			)
 			.await
 		}
@@ -818,6 +863,8 @@ mod unauth_js_client_impl {
 			)]
 			progress: web_sys::js_sys::Function,
 			managed_future: crate::js::ManagedFuture,
+			#[wasm_bindgen(unchecked_optional_param_type = "(state: TransferNetState) => void")]
+			on_network_state: Option<web_sys::js_sys::Function>,
 		) -> Result<(), Error> {
 			self.wasm_download_linked_items_to_zip(
 				linked_items(items)?,
@@ -825,6 +872,7 @@ mod unauth_js_client_impl {
 				writable_stream,
 				progress,
 				managed_future,
+				on_network_state,
 			)
 			.await
 		}

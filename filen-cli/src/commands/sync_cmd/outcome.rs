@@ -209,6 +209,7 @@ mod tests {
 			step: SyncFailureStep::Download,
 			cause: SyncProblemCause::DeviceFull,
 			error: Arc::new(Error::custom(ErrorKind::IO, "no space left on device")),
+			is_worded: false,
 		}
 	}
 

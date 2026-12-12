@@ -44,7 +44,10 @@ use clap::{
 	ArgMatches, CommandFactory as _, FromArgMatches as _, Parser, error::ErrorKind,
 	parser::ValueSource,
 };
-use filen_sdk_rs::auth::{Client, StringifiedClient, http::ClientConfig, unauth::UnauthClient};
+use filen_sdk_rs::{
+	auth::{Client, StringifiedClient, http::ClientConfig, unauth::UnauthClient},
+	network::watch_os_network,
+};
 use ftail::Ftail;
 use log::{LevelFilter, info, warn};
 
@@ -603,6 +606,9 @@ async fn inner_main(
 	if !arenas_limited {
 		warn!("glibc did not take the malloc arena cap, so freed memory may stay with the process");
 	}
+	// The OS tells the SDK when the device loses its network, so that transfers wait for it to
+	// come back instead of spending their retry budget; after logging, which reports its failures.
+	watch_os_network();
 
 	ui.initialize(
 		command_options.quiet,

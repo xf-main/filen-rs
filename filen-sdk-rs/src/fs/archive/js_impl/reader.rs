@@ -705,7 +705,10 @@ mod wasm_bindings {
 			},
 			file::{enums::RemoteFileType, service_worker::StreamWriter},
 		},
-		js::{AnyFile, ManagedFuture, call_callback, stream_writer},
+		js::{
+			AnyFile, ManagedFuture, call_callback, network_dispatch, network_transfer,
+			stream_writer,
+		},
 		thumbnail::EmbeddedPreviewResult,
 	};
 
@@ -821,6 +824,11 @@ mod wasm_bindings {
 		#[tsify(type = "WritableStream<Uint8Array>")]
 		#[serde(with = "serde_wasm_bindgen::preserve")]
 		pub writer: web_sys::WritableStream,
+		/// Hears the read's requests start and stop waiting for the network, changes only, in
+		/// order, all of them before the call settles.
+		#[tsify(type = "(state: TransferNetState) => void", optional)]
+		#[serde(default, deserialize_with = "crate::js::optional_function")]
+		pub on_network_state: Option<js_sys::Function>,
 		/// The signals that cancel the read.
 		#[serde(default)]
 		pub managed_future: ManagedFuture,
@@ -1095,13 +1103,18 @@ mod wasm_bindings {
 			let reader = self.reader();
 			let mut writer = ClosingStream::new(params.writer)?;
 			let (entry, start, end) = (params.entry, params.start, params.end);
-			managed(params.managed_future, move |control| async move {
-				reader
-					.read_entry_range(entry, start, end, &mut writer, control)
+			let (network_sender, network_delivered) = network_dispatch(params.on_network_state);
+			let read = managed(params.managed_future, move |control| async move {
+				network_transfer(network_sender)
+					.scope(reader.read_entry_range(entry, start, end, &mut writer, control))
 					.await
 					.map_err(Error::unshared)
 			})
-			.await
+			.await;
+			if let Some(delivered) = network_delivered {
+				let _ = delivered.await;
+			}
+			read
 		}
 
 		/// Writes an entry to a stream as `downloadArchiveEntry` does, starting from the held

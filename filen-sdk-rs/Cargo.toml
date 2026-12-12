@@ -86,6 +86,20 @@ rclone-managed = [
 	"dep:flate2",
 	"dep:nix",
 ]
+# The OS's own word on whether the device has a network (`network::watch_os_network`), for a host
+# that has none of its own to give the SDK (filen-cli): the dynamic store's global IPv4 and IPv6
+# keys on macOS (`system-configuration`), the connectivity hints on Windows, and route lookups
+# over netlink on Linux (`nix`'s sockets); never started behind a proxy. For executables only, as
+# nothing it starts is stopped. Native only; does nothing on the other targets.
+os-network = [
+	"dep:system-configuration",
+	"nix/poll",
+	"nix/socket",
+	"windows-sys/Win32_Foundation",
+	"windows-sys/Win32_NetworkManagement_IpHelper",
+	"windows-sys/Win32_Networking_WinSock",
+	"windows-sys/Win32_System_LibraryLoader",
+]
 # Exposes the otherwise-`pub(crate)` cache apply path (`cache::bench_support`) for the criterion
 # insertion benchmark only, and `nix` for the sync engine probe's peak resident set. Never enable
 # in production builds.
@@ -478,6 +492,11 @@ rustls-platform-verifier = "0.7.1"
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.22", default-features = false }
 
+# The dynamic store `os-network` watches. reqwest's system proxy locks it already, so it adds no
+# package.
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = { version = "0.6.1", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 
@@ -485,8 +504,9 @@ windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 # Without `unsafe`: `getrusage`, for the sync engine probe's peak resident set
 # (`bench-internals`), `statvfs`, for the sync engine's read of a local volume's free space, and
 # `tcgetpgrp`/`getpgrp`/`getpgid`, for whether a foreground rclone shares the terminal's process
-# group (`rclone-managed`), and `kill`, for SIGTERM to a stopping rclone. 0.31 is the version `ctrlc` already
-# locks, so it adds no package.
+# group (`rclone-managed`), and `kill`, for SIGTERM to a stopping rclone; `os-network` adds `socket`
+# for the netlink route dumps on Linux. 0.31 is the version `ctrlc` already locks, so it adds no
+# package.
 nix = { version = "0.31.3", default-features = false, features = [
 	"fs",
 	"process",

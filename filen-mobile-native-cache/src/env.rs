@@ -71,6 +71,14 @@ pub extern "system" fn provider_tls_native_init<'local>(
 	filen_sdk_rs::platform_net::android::native_init(env, context)
 }
 
+/// Tells this library's copy of the SDK whether the device has a network (see
+/// [`filen_sdk_rs::network::set_network_online`]): transfers that fail while it has none wait for
+/// it instead of spending their retry budget. Online until told otherwise.
+#[uniffi::export]
+pub fn set_network_online(online: bool) {
+	filen_sdk_rs::network::set_network_online(online);
+}
+
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 fn build_tokio_runtime() -> Runtime {
 	Builder::new_multi_thread()

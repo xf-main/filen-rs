@@ -154,6 +154,7 @@ mod tests {
 				step: SyncFailureStep::Pass,
 				cause: SyncProblemCause::ServerUnreachable,
 				error: Arc::new(Error::custom(kind, "offline")),
+				is_worded: false,
 			}),
 			..WatchStatus::default()
 		}

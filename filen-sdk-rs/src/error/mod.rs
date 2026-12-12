@@ -488,6 +488,20 @@ impl FilenSdkError {
 		(shared.kind == self.kind).then_some(shared)
 	}
 
+	/// The words of the sync engine's own that this error's [`inner_message`](Self::inner_message)
+	/// is, when they are a `T`: read at the depth that message is, through a stand-in for a shared
+	/// error, and never deeper.
+	#[cfg(feature = "sync-engine")]
+	pub(crate) fn worded_as<T: std::error::Error + 'static>(&self) -> Option<&T> {
+		if let Some(shared) = self.stand_in_for() {
+			return shared.worded_as();
+		}
+		self.shown_inner()?
+			.downcast_ref::<Worded>()?
+			.0
+			.downcast_ref::<T>()
+	}
+
 	/// The inner error, unless the context already says what it does.
 	fn shown_inner(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
 		self.inner.as_deref().filter(|_| !self.inner_is_context)

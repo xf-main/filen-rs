@@ -1904,6 +1904,7 @@ mod tests {
 			step: SyncFailureStep::Download,
 			cause: SyncProblemCause::DeviceFull,
 			error: Arc::new(Error::custom(ErrorKind::IO, "no space left on device")),
+			is_worded: false,
 		}];
 		report.halted = Some(HaltReason::LocalStorageFull);
 		report.deletion_decision = Some(DeletionDecisionOutcome::ApprovalRefused(
@@ -1985,6 +1986,7 @@ mod tests {
 			step: SyncFailureStep::Upload,
 			cause: SyncProblemCause::Unknown,
 			error: Arc::new(Error::custom(ErrorKind::IO, "denied")),
+			is_worded: false,
 		})
 	}
 

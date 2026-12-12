@@ -29,7 +29,8 @@ use crate::{
 ///
 /// It reads as a line naming what failed and why, for people and logs, not to be parsed:
 /// [`step`](Self::step), [`cause`](Self::cause) and the [`error`](Self::error)'s kind are what a
-/// program tells failures apart by.
+/// program tells failures apart by. A binding that renders the line itself reads
+/// [`is_worded`](Self::is_worded) for whether it is the error's inner message alone.
 #[derive(Debug, Clone)]
 #[js_type(export, no_deser, no_default, napi)]
 pub struct SyncFailure {
@@ -44,6 +45,10 @@ pub struct SyncFailure {
 	/// The error itself. Shared because [`Error`] is not `Clone`, and one failure is kept by the
 	/// report, by the problem it is and by what stopped the pass.
 	pub error: Arc<Error>,
+	/// Whether the pass words the failure itself (a halt, a scan or rules error, a record the
+	/// store refused): its line is then exactly the error's inner message, neither its path nor
+	/// its step's words around it.
+	pub is_worded: bool,
 }
 
 /// What a pass was doing when it failed (see [`SyncFailure::step`]).
@@ -136,6 +141,7 @@ impl SyncFailure {
 			rel_path: rel_path.to_owned(),
 			step,
 			cause,
+			is_worded: error.worded_as::<FailureLine>().is_some(),
 			error,
 		}
 	}
@@ -166,6 +172,7 @@ impl SyncFailure {
 			step,
 			cause: line.cause(),
 			error: Arc::new(line.into()),
+			is_worded: true,
 		}
 	}
 
@@ -223,8 +230,9 @@ impl fmt::Display for SyncFailure {
 			step,
 			cause: _,
 			error,
+			is_worded: _,
 		} = self;
-		if let Some(line) = error.downcast_ref::<FailureLine>() {
+		if let Some(line) = error.worded_as::<FailureLine>() {
 			return line.fmt(f);
 		}
 		match step {
@@ -496,6 +504,7 @@ mod tests {
 		];
 		for (failure, line) in cases {
 			assert_eq!(failure.to_string(), line, "{:?}", failure.step);
+			assert!(!failure.is_worded, "{:?}", failure.step);
 		}
 	}
 
@@ -527,8 +536,79 @@ mod tests {
 			assert_eq!(failure.step, step);
 			assert_eq!(failure.cause, of_pass(&disk_error()));
 			assert_eq!(failure.error.kind(), ErrorKind::IO);
+			assert!(failure.is_worded);
 			assert_eq!(failure.error.inner_message(), Some(reads));
 		}
+	}
+
+	/// A failure made anew from the error of one the pass worded is worded too: its line is that
+	/// error's inner message alone, whatever its path and step.
+	#[test]
+	fn a_failure_made_of_a_worded_error_is_worded() {
+		let worded = SyncFailure::worded(
+			String::new(),
+			SyncFailureStep::ForgetFailures,
+			FailureLine::FailuresNotForgotten {
+				count: 1,
+				error: disk_error(),
+			},
+		);
+		let again = SyncFailure::new(
+			"a.txt",
+			SyncFailureStep::DriveLock,
+			worded.cause,
+			Arc::clone(&worded.error),
+		);
+		assert!(again.is_worded);
+		assert_eq!(
+			Some(again.to_string()),
+			again.error.inner_message(),
+			"its line is the error's inner message"
+		);
+		assert_eq!(
+			again.to_string(),
+			format!("forgetting the failure count of 1 path(s) failed: {ERROR}")
+		);
+		// one shared further, through a stand-in, still is
+		let shared = SyncFailure::new(
+			"a.txt",
+			SyncFailureStep::Upload,
+			worded.cause,
+			Arc::new(Error::unshared(Arc::clone(&worded.error))),
+		);
+		assert!(shared.is_worded);
+		assert_eq!(Some(shared.to_string()), shared.error.inner_message());
+	}
+
+	/// A worded error held inside another is not worded: the outer error's inner message is the
+	/// worded error's whole text, not the line.
+	#[test]
+	fn a_failure_whose_error_holds_a_worded_one_is_not_worded() {
+		let worded = SyncFailure::worded(
+			String::new(),
+			SyncFailureStep::ForgetFailures,
+			FailureLine::FailuresNotForgotten {
+				count: 1,
+				error: disk_error(),
+			},
+		);
+		let line = format!("forgetting the failure count of 1 path(s) failed: {ERROR}");
+		let outer = Error::custom_with_source(
+			ErrorKind::IO,
+			Error::unshared(Arc::clone(&worded.error)),
+			None::<&str>,
+		);
+		assert_ne!(outer.inner_message().as_deref(), Some(line.as_str()));
+		let nested = SyncFailure::new(
+			"a.txt",
+			SyncFailureStep::Upload,
+			worded.cause,
+			Arc::new(outer),
+		);
+		assert!(!nested.is_worded);
+		// it reads as any other failure: its path, then the outer error's whole text
+		assert_eq!(nested.to_string(), format!("a.txt: {}", nested.error));
+		assert_ne!(nested.to_string(), line);
 	}
 
 	fn api_error(code: &str) -> Error {

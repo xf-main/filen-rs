@@ -249,11 +249,15 @@ enum Incoming {
 
 /// Reads frames from `input` and hands them on until the input ends or the loop closes its end.
 /// Sets `stop` as soon as it reads a `shutdown` or the input ends, so a request still waiting gives
-/// up, and `arrived` as it hands on the first line. Returns the line it read but could not hand
-/// on, as the loop closed its end meanwhile, so the loop answers it.
+/// up, and `arrived` as it hands on the first line. A `network`, or a line that names itself one
+/// and is malformed, it answers itself on `out`, handing nothing on: the requests before it may
+/// wait long, and the network's state must not. Returns the
+/// line it read but could not hand on, as the loop closed its end meanwhile, so the loop answers
+/// it.
 async fn read_input<R: AsyncRead + Unpin + Send>(
 	input: R,
 	tx: mpsc::Sender<Incoming>,
+	out: Out,
 	stop: watch::Sender<bool>,
 	arrived: watch::Sender<bool>,
 ) -> Option<Incoming> {
@@ -267,6 +271,34 @@ async fn read_input<R: AsyncRead + Unpin + Send>(
 		};
 		let incoming = match frame {
 			Ok(Frame::Line(line)) => match parse_line(&line) {
+				Ok(InMessage {
+					id,
+					request: Request::Network { online },
+				}) => {
+					send(
+						&out,
+						OutMessage::Reply {
+							id,
+							outcome: Ok(network(online)),
+						},
+					);
+					continue;
+				}
+				Err(ParseError {
+					id: Some(id),
+					network: true,
+					code,
+					message,
+				}) => {
+					send(
+						&out,
+						OutMessage::Reply {
+							id,
+							outcome: Err(ReplyError::new(code, message)),
+						},
+					);
+					continue;
+				}
 				Ok(message) => {
 					if matches!(message.request, Request::Shutdown) {
 						stop.send_replace(true);
@@ -370,7 +402,7 @@ where
 	let (tx, mut incoming) = mpsc::channel(INCOMING_LEN);
 	let (stop, stopping) = watch::channel(false);
 	let (arrived, first_line) = watch::channel(false);
-	let reader = tokio::spawn(read_input(input, tx, stop, arrived));
+	let reader = tokio::spawn(read_input(input, tx, out.clone(), stop, arrived));
 	let callback = events::reporting(out.clone(), config.coalesce);
 	let thumbnails = Arc::new(ThumbnailService::new(
 		ThumbnailConfig::default(),
@@ -507,6 +539,13 @@ fn send(out: &Out, message: OutMessage) {
 	let _ = out.send(message);
 }
 
+/// Tells the SDK whether the device is online, as a `network` request says.
+fn network(online: bool) -> ReplyValue {
+	info!(online, "the parent reports the network");
+	filen_sdk_rs::network::set_network_online(online);
+	ReplyValue::Empty {}
+}
+
 /// Starts the thumbnail server under `security` answering with `handler` on the blocking pool,
 /// detached, as the start blocks (on Windows up to the COM layer's own bound): what it answers
 /// comes through the receiver. Once the receiver is closed, as the helper's stop closes one still
@@ -623,6 +662,8 @@ impl<P: Platform, O: DriveOpener> Helper<P, O> {
 			Request::ListRoots => Ok(self.list_roots().await),
 			Request::GetState => Ok(ReplyValue::State(self.state().await)),
 			Request::Shutdown => Ok(ReplyValue::Empty {}),
+			// The reader answers it; here only for a match that stays exhaustive.
+			Request::Network { online } => Ok(network(online)),
 		}
 	}
 

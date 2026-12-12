@@ -69,6 +69,7 @@ mod tests {
 			step: SyncFailureStep::Upload,
 			cause: SyncProblemCause::Unknown,
 			error: Arc::new(Error::custom(ErrorKind::IO, error.to_owned())),
+			is_worded: false,
 		})
 	}
 

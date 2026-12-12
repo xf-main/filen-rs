@@ -16,6 +16,7 @@ filen-sdk-rs = { path = "../filen-sdk-rs", features = [
 	"cache",
 	"sync-engine",
 	"rclone-managed",
+	"os-network",
 ] }
 filen-types = { path = "../filen-types" }
 filen-macros = { path = "../filen-macros" }

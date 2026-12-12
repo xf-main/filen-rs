@@ -7,7 +7,9 @@ use std::rc::Rc;
 use crate::{
 	ErrorKind,
 	fs::file::traits::HasFileInfo,
-	js::{spawn_local_dispatch, stream_pump::spawn_stream_pump},
+	js::{
+		network_dispatch, network_transfer, spawn_local_dispatch, stream_pump::spawn_stream_pump,
+	},
 	util::MaybeSendCallback,
 };
 
@@ -31,9 +33,6 @@ use bytes::Bytes;
 use futures::AsyncRead;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use wasm_bindgen::prelude::JsValue;
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-use crate::network::{TransferNet, TransferNetListener, TransferNetState, call_js_listener};
 
 /// The bytes of a JS `ReadableStream`, which a task on the calling thread reads because the stream
 /// cannot be moved to the commander, and the commander puts into `receiver` (`spawn_stream_pump`).
@@ -120,14 +119,7 @@ impl JsClient {
 				}))
 			})
 			.unzip();
-		let (network_sender, network_delivered) = params
-			.on_network_state
-			.map(|listener| {
-				spawn_local_dispatch(move |state: TransferNetState| {
-					call_js_listener(&listener, &state);
-				})
-			})
-			.unzip();
+		let (network_sender, network_delivered) = network_dispatch(params.on_network_state);
 
 		let this = self.inner();
 
@@ -366,14 +358,7 @@ where
 		"got error when converting to WritableStream",
 	)?;
 	// The download reports on the commander, where the JS function cannot go.
-	let (network_sender, network_delivered) = params
-		.on_network_state
-		.map(|listener| {
-			crate::js::spawn_local_dispatch(move |state: TransferNetState| {
-				call_js_listener(&listener, &state);
-			})
-		})
-		.unzip();
+	let (network_sender, network_delivered) = network_dispatch(params.on_network_state);
 
 	let downloaded = params
 		.managed_future
@@ -400,20 +385,6 @@ where
 		let _ = delivered.await;
 	}
 	downloaded
-}
-
-/// The transfer of a call on the commander whose network states cross to the JS thread through
-/// `sender`.
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-fn network_transfer(
-	sender: Option<tokio::sync::mpsc::UnboundedSender<TransferNetState>>,
-) -> TransferNet {
-	TransferNet::new(sender.map(|sender| {
-		std::rc::Rc::new(move |state| {
-			// the dispatch ends only once every sender is gone
-			let _ = sender.send(state);
-		}) as TransferNetListener
-	}))
 }
 
 #[filen_macros::js_exports]

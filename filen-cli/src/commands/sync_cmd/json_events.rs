@@ -439,6 +439,7 @@ mod tests {
 			step: SyncFailureStep::Upload,
 			cause: SyncProblemCause::AccessDenied,
 			error: Arc::new(Error::custom(kind, message)),
+			is_worded: false,
 		}
 	}
 
@@ -458,6 +459,7 @@ mod tests {
 				step: SyncFailureStep::Pass,
 				cause: SyncProblemCause::ServerUnreachable,
 				error: Arc::new(Error::custom(ErrorKind::Reqwest, "offline")),
+				is_worded: false,
 			}),
 			state: WatchState::Running,
 			local_events_degraded: Some("too many watches".to_owned()),

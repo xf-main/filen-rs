@@ -231,6 +231,7 @@ mod tests {
 				step: SyncFailureStep::Upload,
 				cause: SyncProblemCause::Unknown,
 				error: Arc::new(Error::custom(ErrorKind::IO, "gone")),
+				is_worded: false,
 			}),
 		);
 

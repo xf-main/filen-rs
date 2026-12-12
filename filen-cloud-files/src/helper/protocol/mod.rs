@@ -40,9 +40,10 @@ use crate::{
 /// it holds a root, the hold persisting across the helper's restarts; and but for `abandon`, a
 /// request only a parent that knows it sends, whose reply alone carries `abandoned` and the error
 /// code `notHeld`, and whose kept reason `incomplete` is reported again only in later reports of
-/// what that abandon kept. A parent of this version tells a helper that predates `hold` and
-/// `abandon` by its replies, as `hello` carries the same version: `abandon` is answered
-/// `unknownMessage`, and `unregister` with `hold` `invalidMessage` (its fields refused), either
+/// what that abandon kept; and but for `network`, a request only a parent that knows it sends. A
+/// parent of this version tells a helper that predates `hold`, `abandon` and `network` by its
+/// replies, as `hello` carries the same version: `abandon` and `network` are answered
+/// `unknownMessage`, and `unregister` with `hold` `invalidMessage` (its fields refused), each
 /// having changed nothing. A helper that predates `hold` refuses a roots index naming a held root
 /// (`stateDirInvalid`), as it refuses any field it does not know.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -308,6 +309,14 @@ pub enum Request {
 	GetState,
 	/// Stops serving and exits.
 	Shutdown,
+	/// Whether the device has a network, as the parent sees it: transfers that fail while it has
+	/// none wait for it instead of spending their retry budget. Answered by the reader as it reads
+	/// it, ahead of the requests before it, and holds none of them up; a helper that predates it
+	/// answers `unknownMessage`.
+	Network {
+		/// Whether the device is online.
+		online: bool,
+	},
 }
 
 /// A request and the id its reply carries.
@@ -434,6 +443,8 @@ pub struct ParseError {
 	pub code: ErrorCode,
 	/// What was wrong, for logs.
 	pub message: String,
+	/// Whether the line is a `network` request, which the reader answers itself.
+	pub network: bool,
 }
 
 impl ParseError {
@@ -442,6 +453,7 @@ impl ParseError {
 			id,
 			code,
 			message: message.into(),
+			network: false,
 		}
 	}
 }
@@ -553,6 +565,16 @@ struct IdentifyWire {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NetworkWire {
+	#[serde(rename = "t")]
+	_t: IgnoredAny,
+	#[serde(rename = "id")]
+	_id: IgnoredAny,
+	online: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BareWire {
 	#[serde(rename = "t")]
 	_t: IgnoredAny,
@@ -653,6 +675,15 @@ pub fn parse_line(line: &str) -> Result<InMessage, ParseError> {
 						"path is not 1 to 32,767 UTF-16 units without a NUL",
 					)
 				})?,
+			}
+		}
+		"network" => {
+			let wire: NetworkWire = serde_json::from_str(line).map_err(|e| ParseError {
+				network: true,
+				..schema(e)
+			})?;
+			Request::Network {
+				online: wire.online,
 			}
 		}
 		"listRoots" | "getState" | "shutdown" => {

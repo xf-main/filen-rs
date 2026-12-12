@@ -6,7 +6,12 @@ use tokio::sync::{
 use wasm_bindgen::JsValue;
 use web_sys::js_sys;
 
-use crate::{Error, job::JobControl, js::ManagedFuture};
+use crate::{
+	Error,
+	job::JobControl,
+	js::ManagedFuture,
+	network::{TransferNet, TransferNetListener, TransferNetState, call_js_listener},
+};
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 #[cfg_attr(
@@ -39,6 +44,36 @@ pub(crate) fn spawn_local_dispatch<T: 'static>(
 		let _ = done.send(());
 	});
 	(sender, handled)
+}
+
+/// Delivers the network states of a call's transfer to `listener`, on this thread and in order
+/// (see [`spawn_local_dispatch`]): the sender the transfer reports to from the commander (see
+/// [`network_transfer`]), and what resolves once every state it sent was delivered. Both `None`
+/// without a listener.
+pub(crate) fn network_dispatch(
+	listener: Option<js_sys::Function>,
+) -> (
+	Option<UnboundedSender<TransferNetState>>,
+	Option<oneshot::Receiver<()>>,
+) {
+	listener
+		.map(|listener| {
+			spawn_local_dispatch(move |state: TransferNetState| {
+				call_js_listener(&listener, &state);
+			})
+		})
+		.unzip()
+}
+
+/// The transfer of a call on the commander whose network states cross to the JS thread through
+/// `sender` (see [`network_dispatch`]).
+pub(crate) fn network_transfer(sender: Option<UnboundedSender<TransferNetState>>) -> TransferNet {
+	TransferNet::new(sender.map(|sender| {
+		std::rc::Rc::new(move |state| {
+			// the dispatch ends only once every sender is gone
+			let _ = sender.send(state);
+		}) as TransferNetListener
+	}))
 }
 
 impl ManagedFuture {
